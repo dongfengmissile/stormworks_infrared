@@ -78,7 +78,7 @@ pub(crate) unsafe fn weather_fog_rain() -> (f32, f32) {
     if scene < 0x10000 {
         return (0.0, 0.0);
     }
-    let w = scene + 0xbade8;
+    let w = scene + 0xbb000;
     let fog = read_f32_at(w + 0x90).max(read_f32_at(w + 0x94));
     let rain = read_f32_at(w + 0x98).max(read_f32_at(w + 0x9c));
     let fog = if fog.is_finite() { fog.clamp(0.0, 1.0) } else { 0.0 };

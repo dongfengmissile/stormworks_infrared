@@ -63,14 +63,14 @@ const REC_TYPE_VEHICLE: u32 = 5;
 /// Vehicle -> set of bodies (set at +0x00).
 const OFF_VEHICLE_BODIES: usize = 0x00;
 /// Body -> set of components, and the body's stable id.
-const OFF_BODY_COMPONENTS: usize = 0x3F0;
+const OFF_BODY_COMPONENTS: usize = 0x398;
 // body+0x2C8 is only the body->vehicle "local_transform"; the world transform lives in
 // the body's physics object: *(body+0x718)+0x18 = f64 4x4 row-major (p·M), applied to
 // (voxel*0.25 - origin) with origin = f32x3 at body+0x720 (as the component ticks do).
-const OFF_BODY_PHYSICS: usize = 0x718;
+const OFF_BODY_PHYSICS: usize = 0x6c0;
 const OFF_PHYSICS_WORLD: usize = 0x18;
-const OFF_BODY_ORIGIN: usize = 0x720;
-const OFF_BODY_ID: usize = 0x147C;
+const OFF_BODY_ORIGIN: usize = 0x6c8;
+const OFF_BODY_ID: usize = 0x1424;
 /// Component: voxel position, voxel-space rotation `int[9]`, definition.
 const OFF_COMP_VOXEL: usize = 0x18;
 const OFF_COMP_ROT: usize = 0x30;
@@ -82,7 +82,7 @@ const OFF_DEF_CELLS: usize = 0xA8;
 // Guns: one class `c_scene_vehicle_component_weapon` for every gun (RE: tick
 // 0x429B60 adds a per-class amount per shot, decays 0.002/tick; the red glow
 // draw 0x42FF20 reads the same field).
-const WEAPON_VTABLE_RVA: usize = 0x00af_e1f0;
+const WEAPON_VTABLE_RVA: usize = 0xc6adc0;
 /// f32 0..1 overheat fraction (1.0 = overheated, smoking, cannot fire).
 const OFF_WEAPON_HEAT: usize = 0x384;
 /// Barrel extension / muzzle piece -> the gun it is chained to.
@@ -127,12 +127,12 @@ unsafe fn barrel_axis(gun: usize) -> Option<([i32; 3], [i32; 3], f32)> {
 }
 const CELL_ENTRY_BYTES: usize = 60;
 /// Body -> `compartment_fires`: ptr to 104-byte records / record count.
-const OFF_BODY_FIRES: usize = 0x1218;
-const OFF_BODY_FIRE_COUNT: usize = 0x1220;
+const OFF_BODY_FIRES: usize = 0x11c0;
+const OFF_BODY_FIRE_COUNT: usize = 0x11c8;
 const FIRE_RECORD_BYTES: usize = 104;
 /// Body +0x1228: inline default record (receives every burning cell no
 /// fire-source record claims); `body+0x1220` counts only the source records.
-const OFF_BODY_DEFAULT_FIRE: usize = 0x1228;
+const OFF_BODY_DEFAULT_FIRE: usize = 0x11d0;
 /// Record: cell count (i32) at +0, 8 octree root pointers at +0x08, root count at +0x48.
 const OFF_FIRE_CELLS: usize = 0x00;
 const OFF_FIRE_ROOTS: usize = 0x08;
@@ -779,11 +779,11 @@ const DEF_FLAG_TANK_WHEEL: u32 = 0x80_0000;
 /// Definition `wheel_radius`, m.
 const OFF_DEF_WHEEL_RADIUS: usize = 0x894;
 /// Wheel spin, revolutions per second.
-const OFF_WHEEL_RPS: usize = 0x458;
+const OFF_WHEEL_RPS: usize = 0x238;
 /// Tangential slip velocity at the contact (world float3, m/s, clamped to 5).
-const OFF_WHEEL_SLIP: usize = 0x700;
+const OFF_WHEEL_SLIP: usize = 0x438;
 /// Hit body pointer: non-null while the wheel touches something.
-const OFF_WHEEL_CONTACT: usize = 0x7D8;
+const OFF_WHEEL_CONTACT: usize = 0x510;
 /// Rolling heat, C/s per m/s of rolling speed (tyre ~+20 C at 20 m/s, tracks
 /// ~+25 C at 10 m/s at equilibrium), from rubber hysteresis.
 const TYRE_ROLL_C_PER_M: f32 = 0.006;

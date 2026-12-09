@@ -120,11 +120,11 @@ pub(crate) fn variant_args(i: usize) -> [usize; 8] {
 // arguments. The root itself is recovered once (through one of them, or from
 // the scene the hooks cache) and re-validated on every use, so a call-scoped
 // hook argument can never become a cached call argument again.
-const WORLD_HEAT_FIELD: usize = 0xbaef0;
-const WORLD_WIND_FIELD: usize = 0x68a0;
-const WORLD_WEATHER: usize = 0xbade8;
-const WORLD_ENV_LIST: usize = 0x4ce8;
-const WORLD_PROVIDER: usize = 0x4990;
+const WORLD_HEAT_FIELD: usize = 0xbb108;
+const WORLD_WIND_FIELD: usize = 0x6ac0;
+const WORLD_WEATHER: usize = 0xbb000;
+const WORLD_ENV_LIST: usize = 0x4d80;
+const WORLD_PROVIDER: usize = 0x4a28;
 
 /// Water flag the game's callers pass for a craft/interior position (1), which
 /// is where a seeker camera or a vehicle body always sits.

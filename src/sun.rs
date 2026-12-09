@@ -10,7 +10,7 @@ use crate::offsets::*;
 use crate::state::*;
 
 /// Day clock (uint32 minutes-ish) inside the scene object.
-const SCENE_DAY_CLOCK: usize = 0xbaec0;
+const SCENE_DAY_CLOCK: usize = 0xbb0d0;
 
 /// The cached scene object, or the fires holder while no scene is cached yet.
 /// The fires holder has no clock, so the caller guards every field it reads:

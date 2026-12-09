@@ -132,9 +132,9 @@ pub(crate) unsafe fn register_ir_screen_table(state: usize) {
 // ---------------------------------------------------------------------------
 
 /// `c_scene_vehicle_component_camera` vtable.
-const CAMERA_VTABLE_RVA: usize = 0x00b5_e570;
+const CAMERA_VTABLE_RVA: usize = 0xc128a8;
 /// `c_vehicle_logic_slot_output_video::vftable` - a camera's video output slot.
-const SLOT_OUTPUT_VIDEO_VTABLE_RVA: usize = 0x00b7_fab0;
+const SLOT_OUTPUT_VIDEO_VTABLE_RVA: usize = 0xc38c90;
 /// The microcontroller's embedded `c_microprocessor_lua_script`.
 const MC_SCRIPT_OFFSET: usize = 0x660;
 /// `node+0x28` / `node+0x30` of the MC's video input node (`comp+0x110`): the
@@ -176,11 +176,11 @@ unsafe fn mc_component(lua: usize) -> Option<usize> {
 }
 
 /// Vtable RVAs of the MC graph objects (RE_NOTES §1.7.3).
-const LUA_SCRIPT_VTABLE_RVA: usize = 0x00b7_a3b8; // c_microprocessor_lua_script
-const LUA_BLOCK_VTABLE_RVA: usize = 0x00ba_7598; // c_microprocessor_component_lua_script
-const OUT_VIDEO_NODE_VTABLE_RVA: usize = 0x00b0_36b0; // ..._logic_node_output_video
-const BRIDGE_VIDEO_IN_VTABLE_RVA: usize = 0x00b1_2d90; // ..._bridge_video_input
-const VIDEO_SWITCHBOX_VTABLE_RVA: usize = 0x00b8_e7c8; // ..._video_switchbox
+const LUA_SCRIPT_VTABLE_RVA: usize = 0xc2ec60; // c_microprocessor_lua_script
+const LUA_BLOCK_VTABLE_RVA: usize = 0xc51c40; // c_microprocessor_component_lua_script
+const OUT_VIDEO_NODE_VTABLE_RVA: usize = 0xc6f838; // ..._logic_node_output_video
+const BRIDGE_VIDEO_IN_VTABLE_RVA: usize = 0xbac1b0; // ..._bridge_video_input
+const VIDEO_SWITCHBOX_VTABLE_RVA: usize = 0xc41910; // ..._video_switchbox
 /// Input node fields: source slot / source (graph) output node.
 const NODE_SRC_NODE: usize = 0x30;
 /// bridge_video_input's in-node (+0x50); switchbox in-nodes at +0x50 and +0x2A8.
@@ -199,14 +199,14 @@ unsafe fn rd(p: usize) -> Option<usize> {
 }
 
 const MC_GROUP: usize = 0x9a8;
-const GROUP_VTABLE_RVA: usize = 0x00b5_2300;
+const GROUP_VTABLE_RVA: usize = 0xc025f8;
 const GROUP_IN_MC: usize = 0x1c0;
-const MC_COMP_VTABLE_RVA: usize = 0x00b9_0a28;
+const MC_COMP_VTABLE_RVA: usize = 0xc434b8;
 const MC_BODY: usize = 0x28;
-const MC_INPUT_SLOT_VTABLE_RVA: usize = 0x00b8_a378; // c_vehicle_logic_slot_input_video
+const MC_INPUT_SLOT_VTABLE_RVA: usize = 0xc3f2d0; // c_vehicle_logic_slot_input_video
 const BRIDGE_INSLOT: usize = 0x78;
-const BODY_COMPONENTS: usize = 0x3f0; // ring: ptr, +8 cap, +0xC off, +0x10 n
-const BODY_VEHICLE: usize = 0x250;
+const BODY_COMPONENTS: usize = 0x398; // ring: ptr, +8 cap, +0xC off, +0x10 n
+const BODY_VEHICLE: usize = 0x1f8;
 const VEHICLE_BODIES: usize = 0x50; // ring of 0x30-byte entries, body* at +0x18
 const SLOT_CONSUMERS: usize = 0x238; // ring: ptr, +8 cap, +0xC off, +0x10 n
 const RING_CAP_MAX: usize = 4096;
@@ -1314,7 +1314,7 @@ error=({:+.6},{:+.6}) turns centroid wx/ws={:.4} wy/ws={:.4} cells_lit={} peak={
                     if st >= 0x10000 {
                         let day_ticks = (read_u32_at(st) as u64) * 3600;
                         if day_ticks > 0 {
-                            let clock = read_u32_at(scene + 0xbaec0) as u64;
+                            let clock = read_u32_at(scene + 0xbb0d0) as u64;
                             let pct = (clock % day_ticks) as f64 / day_ticks as f64;
                             let sunrot: unsafe extern "C" fn(f32, *mut f32, *mut f32) =
                                 game_fn(RVA_SUNROT);
@@ -1386,7 +1386,7 @@ error=({:+.6},{:+.6}) turns centroid wx/ws={:.4} wy/ws={:.4} cells_lit={} peak={
                 let scene = SCENE.load(Ordering::Relaxed);
                 let (fog, rain) = weather_fog_rain();
                 if scene >= 0x10000 {
-                    let w = scene + 0xbade8;
+                    let w = scene + 0xbb000;
                     log_line(&format!(
                         "weather: fog={:.3} rain={:.3} (live {:.3}/{:.3}) wind={:.3} dir={:+.3} sigma={:.5}/m",
                         fog,

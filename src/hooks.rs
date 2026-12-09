@@ -1012,12 +1012,12 @@ extern "C" fn ir_rocket_tick_hook(
     p16: usize,
 ) {
     let _ = catch_unwind(AssertUnwindSafe(|| unsafe {
-        if readable(component, 0x860) && looks_like_component(component) {
+        if readable(component, 0x698) && looks_like_component(component) {
             // The tick only runs its burn block when the byte at +0x1d0 is set;
-            // otherwise +0x778 keeps its previous value, so an idle rocket must
+            // otherwise +0x580 keeps its previous value, so an idle rocket must
             // not keep publishing an IR source from a stale reading.
             let burning = read_u32_at(component + 0x1d0) & 0xff != 0;
-            let raw_power = read_f32_at(component + 0x778) as f64;
+            let raw_power = read_f32_at(component + 0x580) as f64;
             let position = component_world_position(component, matrix, origin);
             let size_m = component_size_m(component);
             // Solid and liquid motors share one exhaust temperature; only the
@@ -1026,7 +1026,7 @@ extern "C" fn ir_rocket_tick_hook(
             let drain = record_rocket_state(
                 component,
                 read_f32_at(component + 0x468),
-                read_f32_at(component + 0x7a4),
+                read_f32_at(component + 0x5ac),
                 burning,
             );
             let power = if raw_power > ENGINE_MIN_POWER {
@@ -1078,9 +1078,9 @@ def={definition:#x} sub={subtype} flags={} pos={position:?}",
                         n,
                         component,
                         power,
-                        read_f32_at(component + 0x848),
-                        read_f32_at(component + 0x84c),
-                        read_f32_at(component + 0x850),
+                        read_f32_at(component + 0x650),
+                        read_f32_at(component + 0x654),
+                        read_f32_at(component + 0x658),
                         position
                     ));
                 }
@@ -1408,13 +1408,13 @@ extern "C" fn ir_temperature_hook(
                     // Live per-component field windows, so a rocket that only
                     // shows state while burning (solid boosters) is captured too.
                     for sample in samples.iter().filter(|sample| sample.family == "rocket").take(10) {
-                        if !readable(sample.key, 0x790) {
+                        if !readable(sample.key, 0x698) {
                             continue;
                         }
                         let definition = read_usize_at(sample.key + 0x58);
                         log_line(&format!(
                             "rocket fields[{:#x}] def={:#x} sub={} throttle={:.4} win1c0:{} win270:{} \
-    win400:{} win760:{}",
+    win400:{} win568:{}",
                             sample.key,
                             definition,
                             read_u32_at(definition + 0xed4),
@@ -1422,7 +1422,7 @@ extern "C" fn ir_temperature_hook(
                             float_window(sample.key, 0x1c0, 8),
                             float_window(sample.key, 0x270, 12),
                             float_window(sample.key, 0x400, 40),
-                            float_window(sample.key, 0x760, 20),
+                            float_window(sample.key, 0x568, 20),
                         ));
                     }
                     dump_class_fields(&samples, &["preset", "custom", "fluid", "steam"], "class");
@@ -1605,7 +1605,7 @@ pub(crate) extern "C" fn ir_frame_uniforms_hook(
             if prev != p2 {
                 static ONCE: AtomicBool = AtomicBool::new(false);
                 if !ONCE.swap(true, Ordering::Relaxed) {
-                    let clock = unsafe { read_u32_at(p2 + 0xbaec0) };
+                    let clock = unsafe { read_u32_at(p2 + 0xbb0d0) };
                     log_line(&format!(
                         "scene cached from render uniforms: scene={:#x} clock={}",
                         p2, clock
