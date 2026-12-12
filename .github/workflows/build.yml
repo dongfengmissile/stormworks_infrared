@@ -3,8 +3,11 @@ name: Build Windows packages
 on:
   push:
     branches: ['**']
+    # Text-only pushes change no binary: keep the last build.
+    paths-ignore: ['**.md', 'LICENSE', 'THIRD_PARTY_NOTICES.txt', 'docs/**']
   workflow_dispatch:
 
+# A newer push to the same branch replaces a build still running.
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: true
@@ -22,16 +25,17 @@ jobs:
         include:
           - profile: dev
             directory: debug
-            archive: stormworks_infrared_debug.zip
+            suffix: _debug
             features: logging
           - profile: release
             directory: release
-            archive: stormworks_infrared.zip
+            suffix: ""
             features: ""
     env:
-      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc-posix
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: mingw-lld-gcc
       CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc-posix
       AR_x86_64_pc_windows_gnu: x86_64-w64-mingw32-ar
+      CFLAGS_x86_64_pc_windows_gnu: -ffunction-sections -fdata-sections
     steps:
       - uses: actions/checkout@v6
 
@@ -45,13 +49,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/mingw-debs
-          # Bump v1 to force a refresh.
-          key: mingw-debs-${{ steps.image.outputs.os }}-v1
+          # Bump v2 to force a refresh.
+          key: mingw-debs-${{ steps.image.outputs.os }}-v2
 
       - name: Install Windows cross compiler and Rust
         timeout-minutes: 10
         env:
-          PKGS: gcc-mingw-w64-x86-64-posix
+          PKGS: gcc-mingw-w64-x86-64-posix lld
         run: |
           if [ "${{ steps.mingw-cache.outputs.cache-hit }}" != "true" ] || ! sudo dpkg -i ~/mingw-debs/*.deb; then
             # Cache miss or stale cache (runner image changed): download into our own folder, then install normally.
@@ -61,6 +65,9 @@ jobs:
             sudo rm -rf ~/mingw-debs/partial ~/mingw-debs/lock
             sudo apt-get install --yes --no-install-recommends --fix-broken $PKGS
           fi
+          sudo ln -sf /usr/bin/ld.lld /usr/bin/x86_64-w64-mingw32-ld.lld
+          printf '#!/bin/sh\nexec x86_64-w64-mingw32-gcc-posix -fuse-ld=lld -Wl,--icf=safe "$@"\n' | sudo tee /usr/local/bin/mingw-lld-gcc >/dev/null
+          sudo chmod +x /usr/local/bin/mingw-lld-gcc
           rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu
 
       # Keeps the downloaded crates and their compiled output between runs.
@@ -68,33 +75,49 @@ jobs:
         with:
           key: ${{ matrix.profile }}
 
-      - name: Build DLL and injector
+      - name: Build the DLL
         env:
           PROFILE: ${{ matrix.profile }}
           FEATURES: ${{ matrix.features }}
         run: |
           cargo +stable build --locked --target x86_64-pc-windows-gnu \
-            --profile "$PROFILE" --features "$FEATURES" --lib --bin infrared_inject
+            --profile "$PROFILE" --features "$FEATURES" --lib
 
-      - name: Package DLL and EXE only
+      # Release assets need unique names: the debug DLLs get a _debug suffix.
+      # MinGW embeds DWARF debug info inside the DLL; split it out into a separate symbol artifact.
+      - name: Collect the DLL
         env:
           BUILD_DIRECTORY: ${{ matrix.directory }}
-          ARCHIVE_NAME: ${{ matrix.archive }}
+          SUFFIX: ${{ matrix.suffix }}
+          PROFILE: ${{ matrix.profile }}
         run: |
-          mkdir -p package dist
-          cp "target/x86_64-pc-windows-gnu/$BUILD_DIRECTORY/StormworksInfrared.dll" package/
-          cp "target/x86_64-pc-windows-gnu/$BUILD_DIRECTORY/infrared_inject.exe" package/
-          cd package
-          zip "../dist/$ARCHIVE_NAME" StormworksInfrared.dll infrared_inject.exe
+          mkdir -p dist symbols
+          src="target/x86_64-pc-windows-gnu/$BUILD_DIRECTORY/StormworksInfrared.dll"
+          if [ "$PROFILE" = "dev" ]; then
+            x86_64-w64-mingw32-objcopy --only-keep-debug "$src" "symbols/StormworksInfrared$SUFFIX.debug"
+            x86_64-w64-mingw32-objcopy --strip-debug "$src" "dist/StormworksInfrared$SUFFIX.dll"
+          else
+            cp "$src" "dist/StormworksInfrared$SUFFIX.dll"
+          fi
+          ls -lh dist/ symbols/
 
-      - name: Upload build ZIP
+      - name: Upload the DLL
         uses: actions/upload-artifact@v7
         with:
           name: packaged-${{ matrix.directory }}-${{ github.sha }}
-          path: dist/${{ matrix.archive }}
+          path: dist/*.dll
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
+
+      - name: Upload debug symbols
+        if: matrix.profile == 'dev'
+        uses: actions/upload-artifact@v7
+        with:
+          name: symbols-${{ matrix.directory }}-${{ github.sha }}
+          path: symbols/*.debug
+          if-no-files-found: error
+          retention-days: 30
 
   publish:
     name: Update latest-build prerelease
@@ -131,24 +154,24 @@ jobs:
             exit 0
           fi
 
-          printf 'Automatic Windows GNU builds of commit %s.\n\nWorkflow: %s\n\nRelease: minimal logging. Debug: diagnostic logging enabled.\n' \
+          printf 'Automatic Windows GNU builds of commit %s.\n\nWorkflow: %s\n\nRelease: minimal logging. Debug (_debug): diagnostic logging enabled.\n' \
             "$BUILD_SHA" "$BUILD_URL" > notes.md
 
           if gh release view latest-build >/dev/null 2>&1; then
             gh api --method PATCH "repos/$GH_REPO/git/refs/tags/latest-build" \
               -f sha="$BUILD_SHA" -F force=true
-            gh release upload latest-build dist/stormworks_infrared.zip dist/stormworks_infrared_debug.zip --clobber
+            gh release upload latest-build dist/*.dll --clobber
             # Clean up assets uploaded by the earlier workflow variants.
             while IFS= read -r asset; do
               case "$asset" in
-                StormworksInfrared.dll|infrared_inject.exe|stormworks-infrared-release.zip|stormworks-infrared-debug.zip)
+                stormworks_infrared.zip|stormworks_infrared_debug.zip|infrared_inject.exe|stormworks-infrared-release.zip|stormworks-infrared-debug.zip)
                   gh release delete-asset latest-build "$asset" --yes ;;
               esac
             done < <(gh release view latest-build --json assets --jq '.assets[].name')
             gh release edit latest-build --title "Latest development build" \
               --prerelease --latest=false --notes-file notes.md
           else
-            gh release create latest-build dist/stormworks_infrared.zip dist/stormworks_infrared_debug.zip --target "$BUILD_SHA" \
+            gh release create latest-build dist/*.dll --target "$BUILD_SHA" \
               --title "Latest development build" --prerelease --latest=false \
               --notes-file notes.md
           fi

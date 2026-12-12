@@ -34,3 +34,14 @@ windows-sys = { version = "0.61", features = [
 # The hooks run inside every game draw; unoptimised Rust there costs real FPS.
 # Debug assertions (F10, misaligned-pointer checks) stay on.
 opt-level = 2
+# Line tables are enough to map crash addresses to source lines.
+debug = "line-tables-only"
+
+[profile.test]
+opt-level = 2
+
+[profile.release]
+# Shipped DLL: no symbol table, whole-program optimisation (smaller and a bit faster).
+strip = true
+lto = true
+codegen-units = 1
