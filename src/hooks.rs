@@ -15,8 +15,8 @@ use crate::heat::{base_ambient_at, cache_variant, WORLD_FALLBACK_C};
 use crate::heat::{log_fires_container, log_heat_container, log_volume_heat_sources};
 use crate::logging::{log_line, log_once};
 use crate::memory::{
-    bytes_match, in_game_image, read_f32_at, read_f64_at, read_u32_at, read_usize_at, readable,
-    PTR_MAX, PTR_MIN,
+    in_game_image, read_f32_at, read_f64_at, read_u32_at, read_usize_at, readable, PTR_MAX,
+    PTR_MIN,
 };
 use crate::offsets::*;
 #[cfg(feature = "logging")]
@@ -1685,68 +1685,58 @@ pub(crate) unsafe fn install_hooks() -> Result<(), String> {
     if base == 0 {
         return Err("module base is not resolved".to_string());
     }
+    let addrs = crate::addrs::get();
 
-    let registrar = base + RVA_COMPONENT_LUA_REGISTRAR;
-    if !bytes_match(registrar, &REGISTRAR_PROLOGUE) {
-        return Err(format!(
-            "component Lua registrar prologue mismatch at {registrar:#x}; this build is not {GAME_BUILD_LABEL}"
-        ));
-    }
-    let temperature = base + RVA_TEMPERATURE;
-    if !bytes_match(temperature, &TEMPERATURE_PROLOGUE) {
-        return Err(format!(
-            "temperature function prologue mismatch at {temperature:#x}; this build is not {GAME_BUILD_LABEL}"
-        ));
-    }
-    let fires_build = base + RVA_FIRES_BUILD;
-    if !bytes_match(fires_build, &FIRES_PROLOGUE) {
-        return Err(format!(
-            "fire vertex builder prologue mismatch at {fires_build:#x}; this build is not {GAME_BUILD_LABEL}"
-        ));
-    }
-    let scene_tick = base + RVA_SCENE_TICK;
-    if !bytes_match(scene_tick, &SCENE_TICK_PROLOGUE) {
-        return Err(format!(
-            "scene tick prologue mismatch at {scene_tick:#x}; this build is not {GAME_BUILD_LABEL}"
-        ));
-    }
-    let sun_update = base + RVA_SUN_UPDATE;
-    if !bytes_match(sun_update, &SUN_UPDATE_PROLOGUE) {
-        return Err(format!(
-            "sun update prologue mismatch at {sun_update:#x}; this build is not {GAME_BUILD_LABEL}"
-        ));
-    }
-    let frame_uniforms = base + RVA_FRAME_UNIFORMS;
-    if !bytes_match(frame_uniforms, &FRAME_UNIFORMS_PROLOGUE) {
-        return Err(format!(
-            "frame uniforms prologue mismatch at {frame_uniforms:#x}; this build is not {GAME_BUILD_LABEL}"
-        ));
-    }
-    // The drawing environment's initializer. Deliberately non-fatal: if this
-    // prologue ever mismatches, the seeker and every other hook must still
-    // install, and only the on-screen image is lost.
-    let screen_init = base + RVA_LUA_SCREEN_INIT;
-    if !bytes_match(screen_init, &SCREEN_INIT_PROLOGUE) {
-        log_line(&format!(
-            "screen Lua init prologue mismatch at {screen_init:#x}; ir.frame will not reach microcontroller scripts"
-        ));
-    } else if crate::state::SCREEN_HOOKS_DISABLED.load(Ordering::SeqCst) {
-        log_line("screen Lua init hook disabled by request");
-    } else {
-        match MinHook::create_hook(
-            screen_init as *mut c_void,
-            ir_screen_init_hook as *const c_void as *mut c_void,
-        ) {
-            Ok(original) => {
-                ORIG_SCREEN_INIT.store(original as usize, Ordering::SeqCst);
-                if let Err(status) = MinHook::enable_hook(screen_init as *mut c_void) {
-                    log_line(&format!("MinHook enable_hook(screen Lua init) failed: {status}"));
+    let registrar = base
+        + addrs
+            .component_lua_registrar
+            .ok_or_else(|| "component Lua registrar unresolved".to_string())?;
+    let temperature = base
+        + addrs
+            .temperature
+            .ok_or_else(|| "temperature function unresolved".to_string())?;
+    let fires_build = base
+        + addrs
+            .fires_build
+            .ok_or_else(|| "fire vertex builder unresolved".to_string())?;
+    let scene_tick = base
+        + addrs
+            .scene_tick
+            .ok_or_else(|| "scene tick unresolved".to_string())?;
+    let sun_update = base
+        + addrs
+            .sun_update
+            .ok_or_else(|| "sun update unresolved".to_string())?;
+    let frame_uniforms = base
+        + addrs
+            .frame_uniforms
+            .ok_or_else(|| "frame uniforms unresolved".to_string())?;
+
+    // The drawing environment's initializer. Deliberately non-fatal: if
+    // unresolved, the seeker and every other hook must still install, and only
+    // the on-screen image is lost.
+    if let Some(screen_init_rva) = addrs.lua_screen_init {
+        let screen_init = base + screen_init_rva;
+        if crate::state::SCREEN_HOOKS_DISABLED.load(Ordering::SeqCst) {
+            log_line("screen Lua init hook disabled by request");
+        } else {
+            match MinHook::create_hook(
+                screen_init as *mut c_void,
+                ir_screen_init_hook as *const c_void as *mut c_void,
+            ) {
+                Ok(original) => {
+                    ORIG_SCREEN_INIT.store(original as usize, Ordering::SeqCst);
+                    if let Err(status) = MinHook::enable_hook(screen_init as *mut c_void) {
+                        log_line(&format!("MinHook enable_hook(screen Lua init) failed: {status}"));
+                    }
                 }
+                Err(status) => log_line(&format!(
+                    "MinHook create_hook(screen Lua init) failed: {status}"
+                )),
             }
-            Err(status) => log_line(&format!(
-                "MinHook create_hook(screen Lua init) failed: {status}"
-            )),
         }
+    } else {
+        log_line("screen Lua init unresolved; ir.frame will not reach microcontroller scripts");
     }
 
     if crate::state::EXHAUST_HOOKS_DISABLED.load(Ordering::SeqCst) {
@@ -1808,125 +1798,118 @@ pub(crate) unsafe fn install_hooks() -> Result<(), String> {
         .map_err(|status| format!("MinHook enable_hook(frame uniforms) failed: {status}"))?;
 
     if !ROCKET_HOOKS_DISABLED.load(Ordering::SeqCst) {
-        let rocket_tick = base + RVA_ROCKET_TICK;
-        if !bytes_match(rocket_tick, &ROCKET_TICK_PROLOGUE) {
-            return Err(format!(
-                "rocket tick prologue mismatch at {rocket_tick:#x}; this build is not {GAME_BUILD_LABEL}"
-            ));
+        if let Some(rva) = addrs.rocket_tick {
+            let rocket_tick = base + rva;
+            let original_rocket_tick = MinHook::create_hook(
+                rocket_tick as *mut c_void,
+                ir_rocket_tick_hook as *const c_void as *mut c_void,
+            )
+            .map_err(|status| format!("MinHook create_hook(rocket tick) failed: {status}"))?;
+            ORIG_ROCKET_TICK.store(original_rocket_tick as usize, Ordering::SeqCst);
+            MinHook::enable_hook(rocket_tick as *mut c_void)
+                .map_err(|status| format!("MinHook enable_hook(rocket tick) failed: {status}"))?;
+        } else {
+            log_line("rocket tick unresolved; skipping rocket hook");
         }
-        let original_rocket_tick = MinHook::create_hook(
-            rocket_tick as *mut c_void,
-            ir_rocket_tick_hook as *const c_void as *mut c_void,
-        )
-        .map_err(|status| format!("MinHook create_hook(rocket tick) failed: {status}"))?;
-        ORIG_ROCKET_TICK.store(original_rocket_tick as usize, Ordering::SeqCst);
-        MinHook::enable_hook(rocket_tick as *mut c_void)
-            .map_err(|status| format!("MinHook enable_hook(rocket tick) failed: {status}"))?;
     }
 
     if !JET_HOOKS_DISABLED.load(Ordering::SeqCst) {
-        let jet_tick = base + RVA_JET_TICK;
-        if !bytes_match(jet_tick, &JET_TICK_PROLOGUE) {
-            return Err(format!(
-                "jet tick prologue mismatch at {jet_tick:#x}; this build is not {GAME_BUILD_LABEL}"
-            ));
+        if let Some(rva) = addrs.jet_tick {
+            let jet_tick = base + rva;
+            let original_jet_tick = MinHook::create_hook(
+                jet_tick as *mut c_void,
+                ir_jet_tick_hook as *const c_void as *mut c_void,
+            )
+            .map_err(|status| format!("MinHook create_hook(jet tick) failed: {status}"))?;
+            ORIG_JET_TICK.store(original_jet_tick as usize, Ordering::SeqCst);
+            MinHook::enable_hook(jet_tick as *mut c_void)
+                .map_err(|status| format!("MinHook enable_hook(jet tick) failed: {status}"))?;
+        } else {
+            log_line("jet tick unresolved; skipping jet hook");
         }
-        let original_jet_tick = MinHook::create_hook(
-            jet_tick as *mut c_void,
-            ir_jet_tick_hook as *const c_void as *mut c_void,
-        )
-        .map_err(|status| format!("MinHook create_hook(jet tick) failed: {status}"))?;
-        ORIG_JET_TICK.store(original_jet_tick as usize, Ordering::SeqCst);
-        MinHook::enable_hook(jet_tick as *mut c_void)
-            .map_err(|status| format!("MinHook enable_hook(jet tick) failed: {status}"))?;
     }
 
     if !PRESET_HOOKS_DISABLED.load(Ordering::SeqCst) {
-        let preset_tick = base + RVA_PRESET_ENGINE_TICK;
-        if !bytes_match(preset_tick, &PRESET_ENGINE_TICK_PROLOGUE) {
-            return Err(format!(
-                "preset engine tick prologue mismatch at {preset_tick:#x}; this build is not {GAME_BUILD_LABEL}"
-            ));
+        if let Some(rva) = addrs.preset_engine_tick {
+            let preset_tick = base + rva;
+            let original_preset_tick = MinHook::create_hook(
+                preset_tick as *mut c_void,
+                ir_preset_tick_hook as *const c_void as *mut c_void,
+            )
+            .map_err(|status| format!("MinHook create_hook(preset engine tick) failed: {status}"))?;
+            ORIG_PRESET_TICK.store(original_preset_tick as usize, Ordering::SeqCst);
+            MinHook::enable_hook(preset_tick as *mut c_void)
+                .map_err(|status| format!("MinHook enable_hook(preset engine tick) failed: {status}"))?;
+        } else {
+            log_line("preset engine tick unresolved; skipping preset engine hook");
         }
-        let original_preset_tick = MinHook::create_hook(
-            preset_tick as *mut c_void,
-            ir_preset_tick_hook as *const c_void as *mut c_void,
-        )
-        .map_err(|status| format!("MinHook create_hook(preset engine tick) failed: {status}"))?;
-        ORIG_PRESET_TICK.store(original_preset_tick as usize, Ordering::SeqCst);
-        MinHook::enable_hook(preset_tick as *mut c_void)
-            .map_err(|status| format!("MinHook enable_hook(preset engine tick) failed: {status}"))?;
     }
 
     if !MODULAR_HOOKS_DISABLED.load(Ordering::SeqCst) {
-        let modular_tick = base + RVA_MODULAR_ENGINE_TICK;
-        if !bytes_match(modular_tick, &MODULAR_ENGINE_TICK_PROLOGUE) {
-            return Err(format!(
-                "modular engine tick prologue mismatch at {modular_tick:#x}; this build is not {GAME_BUILD_LABEL}"
-            ));
+        if let Some(rva) = addrs.modular_engine_tick {
+            let modular_tick = base + rva;
+            let original_modular_tick = MinHook::create_hook(
+                modular_tick as *mut c_void,
+                ir_modular_tick_hook as *const c_void as *mut c_void,
+            )
+            .map_err(|status| format!("MinHook create_hook(modular engine tick) failed: {status}"))?;
+            ORIG_MODULAR_TICK.store(original_modular_tick as usize, Ordering::SeqCst);
+            MinHook::enable_hook(modular_tick as *mut c_void)
+                .map_err(|status| format!("MinHook enable_hook(modular engine tick) failed: {status}"))?;
+        } else {
+            log_line("modular engine tick unresolved; skipping modular engine hook");
         }
-        let original_modular_tick = MinHook::create_hook(
-            modular_tick as *mut c_void,
-            ir_modular_tick_hook as *const c_void as *mut c_void,
-        )
-        .map_err(|status| format!("MinHook create_hook(modular engine tick) failed: {status}"))?;
-        ORIG_MODULAR_TICK.store(original_modular_tick as usize, Ordering::SeqCst);
-        MinHook::enable_hook(modular_tick as *mut c_void)
-            .map_err(|status| format!("MinHook enable_hook(modular engine tick) failed: {status}"))?;
     }
 
     if !FLUID_HOOKS_DISABLED.load(Ordering::SeqCst) {
-        let water_tick = base + RVA_WATER_TICK;
-        if !bytes_match(water_tick, &WATER_TICK_PROLOGUE) {
-            return Err(format!(
-                "water tick prologue mismatch at {water_tick:#x}; this build is not {GAME_BUILD_LABEL}"
-            ));
+        if let Some(rva) = addrs.water_tick {
+            let water_tick = base + rva;
+            let original_water_tick = MinHook::create_hook(
+                water_tick as *mut c_void,
+                ir_water_tick_hook as *const c_void as *mut c_void,
+            )
+            .map_err(|status| format!("MinHook create_hook(water tick) failed: {status}"))?;
+            ORIG_WATER_TICK.store(original_water_tick as usize, Ordering::SeqCst);
+            MinHook::enable_hook(water_tick as *mut c_void)
+                .map_err(|status| format!("MinHook enable_hook(water tick) failed: {status}"))?;
+        } else {
+            log_line("water tick unresolved; skipping water hook");
         }
-        let original_water_tick = MinHook::create_hook(
-            water_tick as *mut c_void,
-            ir_water_tick_hook as *const c_void as *mut c_void,
-        )
-        .map_err(|status| format!("MinHook create_hook(water tick) failed: {status}"))?;
-        ORIG_WATER_TICK.store(original_water_tick as usize, Ordering::SeqCst);
-        MinHook::enable_hook(water_tick as *mut c_void)
-            .map_err(|status| format!("MinHook enable_hook(water tick) failed: {status}"))?;
 
-        let steam_tick = base + RVA_STEAM_TICK;
-        if !bytes_match(steam_tick, &STEAM_TICK_PROLOGUE) {
-            return Err(format!(
-                "steam tick prologue mismatch at {steam_tick:#x}; this build is not {GAME_BUILD_LABEL}"
-            ));
+        if let Some(rva) = addrs.steam_tick {
+            let steam_tick = base + rva;
+            let original_steam_tick = MinHook::create_hook(
+                steam_tick as *mut c_void,
+                ir_steam_tick_hook as *const c_void as *mut c_void,
+            )
+            .map_err(|status| format!("MinHook create_hook(steam tick) failed: {status}"))?;
+            ORIG_STEAM_TICK.store(original_steam_tick as usize, Ordering::SeqCst);
+            MinHook::enable_hook(steam_tick as *mut c_void)
+                .map_err(|status| format!("MinHook enable_hook(steam tick) failed: {status}"))?;
+        } else {
+            log_line("steam tick unresolved; skipping steam hook");
         }
-        let original_steam_tick = MinHook::create_hook(
-            steam_tick as *mut c_void,
-            ir_steam_tick_hook as *const c_void as *mut c_void,
-        )
-        .map_err(|status| format!("MinHook create_hook(steam tick) failed: {status}"))?;
-        ORIG_STEAM_TICK.store(original_steam_tick as usize, Ordering::SeqCst);
-        MinHook::enable_hook(steam_tick as *mut c_void)
-            .map_err(|status| format!("MinHook enable_hook(steam tick) failed: {status}"))?;
     }
 
     if !EXHAUST_HOOKS_DISABLED.load(Ordering::SeqCst) {
-        let exhaust_update = base + RVA_EXHAUST_UPDATE;
-        if !bytes_match(exhaust_update, &EXHAUST_UPDATE_PROLOGUE) {
-            return Err(format!(
-                "exhaust update prologue mismatch at {exhaust_update:#x}; this build is not {GAME_BUILD_LABEL}"
-            ));
+        if let Some(rva) = addrs.exhaust_update {
+            let exhaust_update = base + rva;
+            let original_exhaust_update = MinHook::create_hook(
+                exhaust_update as *mut c_void,
+                ir_exhaust_update_hook as *const c_void as *mut c_void,
+            )
+            .map_err(|status| format!("MinHook create_hook(exhaust update) failed: {status}"))?;
+            ORIG_EXHAUST_UPDATE.store(original_exhaust_update as usize, Ordering::SeqCst);
+            MinHook::enable_hook(exhaust_update as *mut c_void)
+                .map_err(|status| format!("MinHook enable_hook(exhaust update) failed: {status}"))?;
+        } else {
+            log_line("exhaust update unresolved; skipping exhaust hook");
         }
-        let original_exhaust_update = MinHook::create_hook(
-            exhaust_update as *mut c_void,
-            ir_exhaust_update_hook as *const c_void as *mut c_void,
-        )
-        .map_err(|status| format!("MinHook create_hook(exhaust update) failed: {status}"))?;
-        ORIG_EXHAUST_UPDATE.store(original_exhaust_update as usize, Ordering::SeqCst);
-        MinHook::enable_hook(exhaust_update as *mut c_void)
-            .map_err(|status| format!("MinHook enable_hook(exhaust update) failed: {status}"))?;
     }
 
-    // Explosions: optional (residual heat only), so a mismatch only skips it.
-    let explosion_push = base + RVA_EXPLOSION_PUSH;
-    if bytes_match(explosion_push, &EXPLOSION_PUSH_PROLOGUE) {
+    // Explosions: optional (residual heat only), so unresolved only skips it.
+    if let Some(rva) = addrs.explosion_push {
+        let explosion_push = base + rva;
         match MinHook::create_hook(explosion_push as *mut c_void, ir_explosion_push_hook as *const c_void as *mut c_void) {
             Ok(original) => {
                 ORIG_EXPLOSION_PUSH.store(original as usize, Ordering::SeqCst);
@@ -1937,12 +1920,12 @@ pub(crate) unsafe fn install_hooks() -> Result<(), String> {
             Err(status) => log_line(&format!("explosion hook not created ({status:?}); no residual blast heat")),
         }
     } else {
-        log_line(&format!("explosion push prologue mismatch at {explosion_push:#x}; no residual blast heat"));
+        log_line("explosion push unresolved; no residual blast heat");
     }
 
     // Projectile impacts (small HE shells): optional like the explosion hook.
-    let impact = base + RVA_PROJECTILE_IMPACT;
-    if bytes_match(impact, &PROJECTILE_IMPACT_PROLOGUE) {
+    if let Some(rva) = addrs.projectile_impact {
+        let impact = base + rva;
         match MinHook::create_hook(impact as *mut c_void, ir_projectile_impact_hook as *const c_void as *mut c_void) {
             Ok(original) => {
                 ORIG_PROJECTILE_IMPACT.store(original as usize, Ordering::SeqCst);
@@ -1953,7 +1936,7 @@ pub(crate) unsafe fn install_hooks() -> Result<(), String> {
             Err(status) => log_line(&format!("projectile impact hook not created ({status:?}); no small-shell scorch")),
         }
     } else {
-        log_line(&format!("projectile impact prologue mismatch at {impact:#x}; no small-shell scorch"));
+        log_line("projectile impact unresolved; no small-shell scorch");
     }
 
     // FLIR render side: tonemap replacement, block pass and camera IR latch.

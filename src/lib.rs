@@ -39,42 +39,73 @@
 //!   * [`memory`]  - RVA resolution, prologue checks, primitive reads.
 //!   * [`logging`] - the single log file.
 
-#![cfg(windows)]
 #![allow(non_snake_case, non_upper_case_globals, dead_code)]
 
+pub mod addrs;
+pub mod resolve;
+
+#[cfg(windows)]
 mod api;
+#[cfg(windows)]
 mod blocktemp;
+#[cfg(windows)]
 mod fault;
+#[cfg(windows)]
 mod flir;
+#[cfg(windows)]
 mod fx;
+#[cfg(windows)]
 mod heat;
+#[cfg(windows)]
 mod hooks;
+#[cfg(windows)]
 mod ir;
+#[cfg(windows)]
 mod keys;
+#[cfg(windows)]
 mod logging;
+#[cfg(windows)]
 mod lua;
+#[cfg(windows)]
 mod memory;
+#[cfg(windows)]
 mod offsets;
+#[cfg(windows)]
 mod sources;
+#[cfg(windows)]
 mod state;
+#[cfg(windows)]
 mod sun;
+#[cfg(windows)]
 mod unload;
 
+#[cfg(windows)]
 use std::ffi::c_void;
+#[cfg(windows)]
 use std::fs;
+#[cfg(windows)]
 use std::sync::atomic::Ordering;
+#[cfg(windows)]
 use std::thread;
+#[cfg(windows)]
 use std::time::Duration;
 
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::HINSTANCE;
+#[cfg(windows)]
 use windows_sys::Win32::System::LibraryLoader::{DisableThreadLibraryCalls, GetModuleHandleW};
 
+#[cfg(windows)]
 use crate::hooks::install_hooks;
+#[cfg(windows)]
 use crate::logging::{log_line, set_log_path};
-#[cfg(feature = "logging")]
+#[cfg(all(windows, feature = "logging"))]
 use std::io::Write;
+#[cfg(windows)]
 use crate::memory::self_module_path;
+#[cfg(windows)]
 use crate::offsets::{GAME_BUILD_LABEL, PLUGIN_BUILD_LABEL};
+#[cfg(windows)]
 use crate::state::{MODULE_BASE, REGISTRAR_HITS, SELF_MODULE};
 
 /// Verbose builds: report every panic on the bootstrap log. A panic inside one
@@ -82,7 +113,7 @@ use crate::state::{MODULE_BASE, REGISTRAR_HITS, SELF_MODULE};
 /// the vectored fault handler never sees it: this line is then the only
 /// evidence of where we were. The previous hook is chained so the panic still
 /// reaches the debugger/stderr exactly as it did before.
-#[cfg(feature = "logging")]
+#[cfg(all(windows, feature = "logging"))]
 fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -125,13 +156,16 @@ fn install_panic_hook() {
 }
 
 /// Sets `unload::BOOTED` when dropped: after the hooks are in, or at any early return.
+#[cfg(windows)]
 struct Booted;
+#[cfg(windows)]
 impl Drop for Booted {
     fn drop(&mut self) {
         crate::unload::BOOTED.store(true, Ordering::SeqCst);
     }
 }
 
+#[cfg(windows)]
 fn bootstrap() {
     let booted = Booted;
     let Some(dll_path) = self_module_path() else {
@@ -277,6 +311,7 @@ temp={temp_c:.1} C",
     }
     MODULE_BASE.store(base, Ordering::SeqCst);
     log_line(&format!("game module base = {base:#x}"));
+    let _ = crate::addrs::get();
     // Kill switch: lets a user bisect a suspected crash without a rebuild.
     // Either create `<game>/infrared_disable_exhaust` next to the log or set
     // INFRARED_NO_EXHAUST=1 before launching the game.
@@ -390,6 +425,7 @@ uniforms, rocket/jet/preset/modular/water/steam ticks, exhaust)",
     }
 }
 
+#[cfg(windows)]
 #[no_mangle]
 pub extern "system" fn DllMain(module: HINSTANCE, reason: u32, reserved: *mut c_void) -> i32 {
     const DLL_PROCESS_ATTACH: u32 = 1;

@@ -3,9 +3,7 @@
 use std::ffi::CString;
 
 use crate::memory::{game_fn, read_usize_at};
-use crate::offsets::{
-    FIRST_UPVALUE_INDEX, RVA_ARG_SLOT, RVA_CREATE_TABLE, RVA_PUSH_STRING, RVA_RAWSETI,
-};
+use crate::offsets::FIRST_UPVALUE_INDEX;
 
 #[repr(C)]
 pub(crate) struct FnPair {
@@ -16,7 +14,10 @@ pub(crate) struct FnPair {
 // Diagnostics: log the first temperature capture, and a throttled summary of
 // the raw temperatures a scan actually sees (for calibrating the vis window).
 pub(crate) unsafe fn lua_arg_slot(lua: usize, index: i32) -> *mut u8 {
-    let f: unsafe extern "C" fn(usize, i32) -> *mut u8 = game_fn(RVA_ARG_SLOT);
+    let Some(rva) = crate::addrs::get().arg_slot else {
+        return std::ptr::null_mut();
+    };
+    let f: unsafe extern "C" fn(usize, i32) -> *mut u8 = game_fn(rva);
     f(lua, index)
 }
 
@@ -68,7 +69,10 @@ pub(crate) unsafe fn lua_push_boolean(lua: usize, value: bool) {
 }
 
 pub(crate) unsafe fn lua_push_table(lua: usize) -> usize {
-    let create: unsafe extern "C" fn(usize) -> usize = game_fn(RVA_CREATE_TABLE);
+    let Some(rva) = crate::addrs::get().create_table else {
+        return 0;
+    };
+    let create: unsafe extern "C" fn(usize) -> usize = game_fn(rva);
     let table = create(lua);
     let top = lua_stack_top(lua);
     *(top as *mut usize) = table;
@@ -78,16 +82,22 @@ pub(crate) unsafe fn lua_push_table(lua: usize) -> usize {
 }
 
 pub(crate) unsafe fn lua_rawseti(lua: usize, index: i64) {
-    let f: unsafe extern "C" fn(usize, i32, i64) = game_fn(RVA_RAWSETI);
+    let Some(rva) = crate::addrs::get().rawseti else {
+        return;
+    };
+    let f: unsafe extern "C" fn(usize, i32, i64) = game_fn(rva);
     f(lua, -2, index);
 }
 
 #[allow(dead_code)]
 pub(crate) unsafe fn lua_push_string(lua: usize, value: &str) {
+    let Some(rva) = crate::addrs::get().push_string else {
+        return;
+    };
     let Ok(cstring) = CString::new(value) else {
         return;
     };
-    let f: unsafe extern "C" fn(usize, *const i8) = game_fn(RVA_PUSH_STRING);
+    let f: unsafe extern "C" fn(usize, *const i8) = game_fn(rva);
     f(lua, cstring.as_ptr());
 }
 

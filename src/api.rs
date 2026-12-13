@@ -33,10 +33,17 @@ pub(crate) unsafe fn register_ir_table(context: usize) {
     if context == 0 {
         return;
     }
-    let alloc: unsafe extern "C" fn(*mut usize, u32) = game_fn(RVA_STRING_ALLOC);
-    let fill: unsafe extern "C" fn(usize, *const u8, u32) = game_fn(RVA_STRING_FILL);
+    let addrs = crate::addrs::get();
+    let (Some(alloc_rva), Some(fill_rva), Some(reg_rva)) =
+        (addrs.string_alloc, addrs.string_fill, addrs.register_table)
+    else {
+        log_line("ir registration: required game helpers unresolved");
+        return;
+    };
+    let alloc: unsafe extern "C" fn(*mut usize, u32) = game_fn(alloc_rva);
+    let fill: unsafe extern "C" fn(usize, *const u8, u32) = game_fn(fill_rva);
     let register: unsafe extern "C" fn(usize, *const usize, *const FnPair, usize) =
-        game_fn(RVA_REGISTER_TABLE);
+        game_fn(reg_rva);
 
     let mut name_object: usize = 0;
     alloc(&mut name_object, 3);
@@ -85,10 +92,17 @@ pub(crate) unsafe fn register_ir_screen_table(state: usize) {
     if state == 0 {
         return;
     }
-    let alloc: unsafe extern "C" fn(*mut usize, u32) = game_fn(RVA_STRING_ALLOC);
-    let fill: unsafe extern "C" fn(usize, *const u8, u32) = game_fn(RVA_STRING_FILL);
+    let addrs = crate::addrs::get();
+    let (Some(alloc_rva), Some(fill_rva), Some(reg_rva)) =
+        (addrs.string_alloc, addrs.string_fill, addrs.register_table)
+    else {
+        log_line("ir screen registration: required game helpers unresolved");
+        return;
+    };
+    let alloc: unsafe extern "C" fn(*mut usize, u32) = game_fn(alloc_rva);
+    let fill: unsafe extern "C" fn(usize, *const u8, u32) = game_fn(fill_rva);
     let register: unsafe extern "C" fn(usize, *const usize, *const FnPair, usize) =
-        game_fn(RVA_REGISTER_TABLE);
+        game_fn(reg_rva);
 
     let mut name_object: usize = 0;
     alloc(&mut name_object, 3);
@@ -131,10 +145,6 @@ pub(crate) unsafe fn register_ir_screen_table(state: usize) {
 // microcontroller component lookup (RE_NOTES §1.7.1-1.7.3)
 // ---------------------------------------------------------------------------
 
-/// `c_scene_vehicle_component_camera` vtable.
-const CAMERA_VTABLE_RVA: usize = 0xc128a8;
-/// `c_vehicle_logic_slot_output_video::vftable` - a camera's video output slot.
-const SLOT_OUTPUT_VIDEO_VTABLE_RVA: usize = 0xc38c90;
 /// The microcontroller's embedded `c_microprocessor_lua_script`.
 const MC_SCRIPT_OFFSET: usize = 0x660;
 /// `node+0x28` / `node+0x30` of the MC's video input node (`comp+0x110`): the
@@ -165,22 +175,20 @@ unsafe fn mc_component(lua: usize) -> Option<usize> {
         return None;
     }
     let base = MODULE_BASE.load(Ordering::SeqCst);
-    if base == 0 || read_usize_at(script) != base + LUA_SCRIPT_VTABLE_RVA {
+    let addrs = crate::addrs::get();
+    let (Some(script_vt), Some(block_vt)) = (addrs.lua_script_vtable, addrs.lua_block_vtable) else {
+        return None;
+    };
+    if base == 0 || read_usize_at(script) != base + script_vt {
         return None;
     }
     let component = script.wrapping_sub(MC_SCRIPT_OFFSET);
-    if rd(component)? != base + LUA_BLOCK_VTABLE_RVA {
+    if rd(component)? != base + block_vt {
         return None;
     }
     Some(component)
 }
 
-/// Vtable RVAs of the MC graph objects (RE_NOTES §1.7.3).
-const LUA_SCRIPT_VTABLE_RVA: usize = 0xc2ec60; // c_microprocessor_lua_script
-const LUA_BLOCK_VTABLE_RVA: usize = 0xc51c40; // c_microprocessor_component_lua_script
-const OUT_VIDEO_NODE_VTABLE_RVA: usize = 0xc6f838; // ..._logic_node_output_video
-const BRIDGE_VIDEO_IN_VTABLE_RVA: usize = 0xbac1b0; // ..._bridge_video_input
-const VIDEO_SWITCHBOX_VTABLE_RVA: usize = 0xc41910; // ..._video_switchbox
 /// Input node fields: source slot / source (graph) output node.
 const NODE_SRC_NODE: usize = 0x30;
 /// bridge_video_input's in-node (+0x50); switchbox in-nodes at +0x50 and +0x2A8.
@@ -199,11 +207,8 @@ unsafe fn rd(p: usize) -> Option<usize> {
 }
 
 const MC_GROUP: usize = 0x9a8;
-const GROUP_VTABLE_RVA: usize = 0xc025f8;
 const GROUP_IN_MC: usize = 0x1c0;
-const MC_COMP_VTABLE_RVA: usize = 0xc434b8;
 const MC_BODY: usize = 0x28;
-const MC_INPUT_SLOT_VTABLE_RVA: usize = 0xc3f2d0; // c_vehicle_logic_slot_input_video
 const BRIDGE_INSLOT: usize = 0x78;
 const BODY_COMPONENTS: usize = 0x398; // ring: ptr, +8 cap, +0xC off, +0x10 n
 const BODY_VEHICLE: usize = 0x1f8;
@@ -245,23 +250,28 @@ unsafe fn ring(p: usize) -> Option<(usize, usize, usize, usize)> {
 
 /// Find the MC's own input port slot by following the input node chain.
 unsafe fn mc_inslot(base: usize, lua_blk: usize, t: &mut McTrace) -> Option<usize> {
+    let addrs = crate::addrs::get();
+    let out_node_vt = addrs.out_video_node_vtable?;
+    let bridge_vt = addrs.bridge_video_in_vtable?;
+    let switchbox_vt = addrs.video_switchbox_vtable?;
+    let inslot_vt = addrs.mc_input_slot_vtable?;
     let mut in_node = lua_blk + MC_VIDEO_IN_NODE;
     for _ in 0..MC_HOP_CAP {
         let node = unsafe { rd(in_node + NODE_SRC_NODE)? };
         let vt = unsafe { rd(node)? };
         t.hops.push(vt.wrapping_sub(base));
-        if vt != base + OUT_VIDEO_NODE_VTABLE_RVA {
+        if vt != base + out_node_vt {
             return None;
         }
         let owner = unsafe { rd(node + 8)? };
         let ovt = unsafe { rd(owner)? };
         t.hops.push(ovt.wrapping_sub(base));
-        if ovt == base + BRIDGE_VIDEO_IN_VTABLE_RVA {
+        if ovt == base + bridge_vt {
             let slot = unsafe { rd(owner + BRIDGE_INSLOT)? };
             t.inslot = slot;
             t.inslot_vt = unsafe { rd(slot) };
-            return (t.inslot_vt == Some(base + MC_INPUT_SLOT_VTABLE_RVA)).then_some(slot);
-        } else if ovt == base + VIDEO_SWITCHBOX_VTABLE_RVA {
+            return (t.inslot_vt == Some(base + inslot_vt)).then_some(slot);
+        } else if ovt == base + switchbox_vt {
             // Follow the input the switch currently forwards (0x140389DA0:
             // state byte != 0 -> +0x50, else +0x2A8).
             if !readable(owner + SWITCHBOX_STATE, 1) {
@@ -286,6 +296,7 @@ unsafe fn scan_body(
     budget: &mut usize,
     t: &mut McTrace,
 ) -> Option<usize> {
+    let camera_vt = crate::addrs::get().camera_vtable?;
     unsafe {
         let (arr, cap, off, n) = ring(body + BODY_COMPONENTS)?;
         let mut found = None;
@@ -295,7 +306,7 @@ unsafe fn scan_body(
             }
             *budget -= 1;
             let Some(c) = rd(arr + 8 * ((i + off) % cap)) else { continue };
-            if c == 0 || rd(c) != Some(base + CAMERA_VTABLE_RVA) || cams.contains(&c) {
+            if c == 0 || rd(c) != Some(base + camera_vt) || cams.contains(&c) {
                 continue;
             }
             cams.push(c);
@@ -327,16 +338,19 @@ unsafe fn mc_resolve(lua_blk: usize, t: &mut McTrace) -> Option<usize> {
     if base == 0 {
         return None;
     }
+    let addrs = crate::addrs::get();
+    let group_vt = addrs.group_vtable?;
+    let mc_vt = addrs.mc_comp_vtable?;
     unsafe {
         let group = rd(lua_blk + MC_GROUP)?;
         t.group_vt = rd(group);
-        if t.group_vt != Some(base + GROUP_VTABLE_RVA) {
+        if t.group_vt != Some(base + group_vt) {
             t.result = "group vt";
             return None;
         }
         t.mc = group.wrapping_sub(GROUP_IN_MC);
         t.mc_vt = rd(t.mc);
-        if t.mc_vt != Some(base + MC_COMP_VTABLE_RVA) {
+        if t.mc_vt != Some(base + mc_vt) {
             t.result = "mc vt";
             return None;
         }
@@ -392,8 +406,11 @@ unsafe fn mc_camera(component: usize) -> Option<(usize, usize)> {
     if base == 0 {
         return None;
     }
+    let addrs = crate::addrs::get();
+    let block_vt = addrs.lua_block_vtable?;
+    let camera_vt = addrs.camera_vtable?;
     unsafe {
-        if rd(component)? != base + LUA_BLOCK_VTABLE_RVA {
+        if rd(component)? != base + block_vt {
             return None;
         }
         // The full resolve scans every component of the vehicle (two per tick per
@@ -416,7 +433,7 @@ unsafe fn mc_camera(component: usize) -> Option<(usize, usize)> {
             } else {
                 inslot == 0
                     && now.saturating_sub(at_ms) < 1000
-                    && rd(camera) == Some(base + CAMERA_VTABLE_RVA)
+                    && rd(camera) == Some(base + camera_vt)
             };
             if fresh {
                 return Some((camera, 0));
@@ -438,8 +455,11 @@ static MC_CAMERA_CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::H
 
 /// `camera` is still a camera and its video output's consumer ring holds `slot`.
 unsafe fn camera_feeds(base: usize, camera: usize, slot: usize) -> bool {
+    let Some(camera_vt) = crate::addrs::get().camera_vtable else {
+        return false;
+    };
     unsafe {
-        if rd(camera) != Some(base + CAMERA_VTABLE_RVA) {
+        if rd(camera) != Some(base + camera_vt) {
             return false;
         }
         let Some((cp, cc, co, cn)) = ring(camera + CAMERA_VIDEO_SLOT + SLOT_CONSUMERS) else {
@@ -463,17 +483,21 @@ unsafe fn log_mc_failure(lua: usize) {
         let mut t = McTrace::default();
         let r = mc_resolve(lua_blk, &mut t);
         let f = |v: Option<usize>| v.map_or("unreadable".to_string(), |v| format!("{:#x}", v.wrapping_sub(base)));
+        let addrs = crate::addrs::get();
         log_line(&format!(
-            "mc camera resolve failed: lua_blk={lua_blk:#x} result={:?} ({}) group_vt={} (want {GROUP_VTABLE_RVA:#x}) \
-mc={:#x} vt={} (want {MC_COMP_VTABLE_RVA:#x}) inslot={:#x} vt={} (want {MC_INPUT_SLOT_VTABLE_RVA:#x}) \
+            "mc camera resolve failed: lua_blk={lua_blk:#x} result={:?} ({}) group_vt={} (want {:x?}) \
+mc={:#x} vt={} (want {:x?}) inslot={:#x} vt={} (want {:x?}) \
 body={:#x} vehicle={:#x} other_bodies={} cameras_scanned={} consumer_counts={:?} hop_vtable_rvas={:#x?} payload_count={:?}",
             r.map(|c| c - base),
             t.result,
             f(t.group_vt),
+            addrs.group_vtable,
             t.mc,
             f(t.mc_vt),
+            addrs.mc_comp_vtable,
             t.inslot,
             f(t.inslot_vt),
+            addrs.mc_input_slot_vtable,
             t.body,
             t.vehicle,
             t.bodies,
@@ -1308,33 +1332,36 @@ error=({:+.6},{:+.6}) turns centroid wx/ws={:.4} wy/ws={:.4} cells_lit={} peak={
                 // function output, the light direction the renderer uploaded,
                 // and the sky object's sun/moon vectors (scene+0x370+0x238).
                 let scene = scene_env();
+                let addrs = crate::addrs::get();
                 if scene >= 0x10000 {
-                    let settings_fn: unsafe extern "C" fn() -> usize = game_fn(RVA_SETTINGS);
-                    let st = settings_fn();
-                    if st >= 0x10000 {
-                        let day_ticks = (read_u32_at(st) as u64) * 3600;
-                        if day_ticks > 0 {
-                            let clock = read_u32_at(scene + 0xbb0d0) as u64;
-                            let pct = (clock % day_ticks) as f64 / day_ticks as f64;
-                            let sunrot: unsafe extern "C" fn(f32, *mut f32, *mut f32) =
-                                game_fn(RVA_SUNROT);
+                    if let (Some(settings_rva), Some(sunrot_rva)) = (addrs.settings, addrs.sunrot) {
+                        let settings_fn: unsafe extern "C" fn() -> usize = game_fn(settings_rva);
+                        let st = settings_fn();
+                        if st >= 0x10000 {
+                            let day_ticks = (read_u32_at(st) as u64) * 3600;
+                            if day_ticks > 0 {
+                                let clock = read_u32_at(scene + 0xbb0d0) as u64;
+                                let pct = (clock % day_ticks) as f64 / day_ticks as f64;
+                                let sunrot: unsafe extern "C" fn(f32, *mut f32, *mut f32) =
+                                    game_fn(sunrot_rva);
                             let mut d = [0f32; 4];
                             let mut m = [0f32; 16];
                             sunrot(pct as f32, d.as_mut_ptr(), m.as_mut_ptr());
                             let (nx, ny, nz) = (-(d[0] as f64), -(d[1] as f64), -(d[2] as f64));
-                            let nn = (nx * nx + ny * ny + nz * nz).sqrt().max(1.0e-9);
-                            log_line(&format!(
-                                "suncalc: scene={:#x} clock={} pct={:.4} hour={:.2} bf9e0=({:+.4},{:+.4},{:+.4}) to_sun el={:+.1} az={:+.1}",
-                                scene,
-                                clock,
-                                pct,
-                                pct * 24.0,
-                                d[0],
-                                d[1],
-                                d[2],
-                                (ny / nn).asin().to_degrees(),
-                                (nz / nn).atan2(nx / nn).to_degrees()
-                            ));
+                                let nn = (nx * nx + ny * ny + nz * nz).sqrt().max(1.0e-9);
+                                log_line(&format!(
+                                    "suncalc: scene={:#x} clock={} pct={:.4} hour={:.2} bf9e0=({:+.4},{:+.4},{:+.4}) to_sun el={:+.1} az={:+.1}",
+                                    scene,
+                                    clock,
+                                    pct,
+                                    pct * 24.0,
+                                    d[0],
+                                    d[1],
+                                    d[2],
+                                    (ny / nn).asin().to_degrees(),
+                                    (nz / nn).atan2(nx / nn).to_degrees()
+                                ));
+                            }
                         }
                     }
                     let sx = read_f32_at(scene + 0x5a8) as f64;

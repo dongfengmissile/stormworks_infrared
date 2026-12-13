@@ -82,7 +82,6 @@ const OFF_DEF_CELLS: usize = 0xA8;
 // Guns: one class `c_scene_vehicle_component_weapon` for every gun (RE: tick
 // 0x429B60 adds a per-class amount per shot, decays 0.002/tick; the red glow
 // draw 0x42FF20 reads the same field).
-const WEAPON_VTABLE_RVA: usize = 0xc6adc0;
 /// f32 0..1 overheat fraction (1.0 = overheated, smoking, cannot fire).
 const OFF_WEAPON_HEAT: usize = 0x384;
 /// Barrel extension / muzzle piece -> the gun it is chained to.
@@ -697,7 +696,12 @@ fn matrix_ok(m: &[f64; 16]) -> bool {
 /// temperature), so the barrel cools exactly as the game's red glow fades
 /// instead of keeping a heavy gun's stored heat for half an hour.
 unsafe fn gun_heat(component: usize) -> Option<(f32, usize)> {
-    let weapon_vt = state::MODULE_BASE.load(Ordering::SeqCst) + WEAPON_VTABLE_RVA;
+    let weapon_vt_rva = crate::addrs::get().weapon_vtable?;
+    let base = state::MODULE_BASE.load(Ordering::SeqCst);
+    if base == 0 {
+        return None;
+    }
+    let weapon_vt = base + weapon_vt_rva;
     let is_weapon = |c: usize| {
         c >= PTR_MIN && c % 8 == 0 && readable(c, OFF_WEAPON_GUN + 8) && read_usize_at(c) == weapon_vt
     };
@@ -709,7 +713,7 @@ unsafe fn gun_heat(component: usize) -> Option<(f32, usize)> {
         let h = read_f32_at(c + OFF_WEAPON_HEAT);
         if h.is_finite() { h.clamp(0.0, 1.0) } else { 0.0 }
     };
-    if weapon_vt == WEAPON_VTABLE_RVA || !is_weapon(component) {
+    if !is_weapon(component) {
         return None;
     }
     match weapon_type(component)? {

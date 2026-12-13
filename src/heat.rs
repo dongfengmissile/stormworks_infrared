@@ -12,7 +12,6 @@ use crate::memory::{
 // Used by the verbose container dumps only.
 #[cfg(feature = "logging")]
 use crate::memory::{read_f32_at, read_f64_at, PTR_MAX};
-use crate::offsets::*;
 use crate::state::*;
 
 /// Diagnostic: describe the cached heat-source container (ring list) and a few
@@ -290,8 +289,11 @@ pub(crate) unsafe fn base_ambient_at(origin: Vec3) -> f32 {
 unsafe fn base_ambient_in(world: usize, origin: Vec3) -> f32 {
     let pos = [origin.0, origin.1, origin.2, 0.0f64];
     let mut scratch = 0u64;
+    let Some(base_temp_rva) = crate::addrs::get().base_temp else {
+        return WORLD_FALLBACK_C;
+    };
     let ambient_fn: unsafe extern "C" fn(usize, usize, usize, usize, u8) -> f32 =
-        game_fn(RVA_BASE_TEMP);
+        game_fn(base_temp_rva);
     let value = ambient_fn(
         pos.as_ptr() as usize,
         world + WORLD_WIND_FIELD,
@@ -321,8 +323,10 @@ pub(crate) unsafe fn temperature_at(x: f64, y: f64, z: f64) -> f32 {
     let original = ORIG_TEMPERATURE.load(Ordering::SeqCst);
     let eval = if original != 0 {
         original
+    } else if let Some(temp_rva) = crate::addrs::get().temperature {
+        game_fn::<usize>(temp_rva)
     } else {
-        game_fn::<usize>(RVA_TEMPERATURE)
+        0
     };
     if eval == 0 {
         return WORLD_FALLBACK_C;

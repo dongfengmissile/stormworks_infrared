@@ -130,8 +130,11 @@ pub(crate) unsafe fn raycast_hit(ctx: usize, origin: Vec3, target: Vec3) -> Opti
     if ctx == 0 {
         return None;
     }
+    let Some(raycast_rva) = crate::addrs::get().raycast else {
+        return None;
+    };
     let ray_fn: unsafe extern "C" fn(usize, *const f64, *mut f64, *mut usize, u32, u32) -> u8 =
-        game_fn(RVA_RAYCAST);
+        game_fn(raycast_rva);
     let seg = [
         origin.0, origin.1, origin.2, target.0, target.1, target.2,
     ];

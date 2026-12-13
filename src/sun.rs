@@ -31,7 +31,11 @@ pub(crate) unsafe fn game_sun() -> Option<([f64; 3], f64)> {
     if env < 0x10000 {
         return None;
     }
-    let settings_fn: unsafe extern "C" fn() -> usize = game_fn(RVA_SETTINGS);
+    let addrs = crate::addrs::get();
+    let Some(settings_rva) = addrs.settings else {
+        return None;
+    };
+    let settings_fn: unsafe extern "C" fn() -> usize = game_fn(settings_rva);
     let settings = settings_fn();
     if settings < 0x10000 {
         return None;
@@ -52,7 +56,10 @@ pub(crate) unsafe fn game_sun() -> Option<([f64; 3], f64)> {
     // is the exact function that builds the rotating sun (it feeds the sun
     // light matrix, the sky sprite at 18 km and the 37449100 m sun ray used
     // by the sky/atmosphere code). Pure math, no game state - safe to call.
-    let sunrot: unsafe extern "C" fn(f32, *mut f32, *mut f32) = game_fn(RVA_SUNROT);
+    let Some(sunrot_rva) = addrs.sunrot else {
+        return None;
+    };
+    let sunrot: unsafe extern "C" fn(f32, *mut f32, *mut f32) = game_fn(sunrot_rva);
     let mut gdir = [0f32; 4];
     let mut gmat = [0f32; 16];
     sunrot(percent as f32, gdir.as_mut_ptr(), gmat.as_mut_ptr());

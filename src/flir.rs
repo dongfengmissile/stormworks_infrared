@@ -54,7 +54,7 @@ use windows_sys::Win32::System::Memory::{
 use crate::fault::{self, stage};
 use crate::logging::{log_line, log_once};
 use crate::memory::{
-    bytes_match, image_backed, read_u32_at, read_usize_at, readable,
+    image_backed, read_u32_at, read_usize_at, readable,
     PTR_MIN,
 };
 use crate::offsets::*;
@@ -1559,14 +1559,17 @@ pub(crate) unsafe fn install(base: usize) {
         ));
     }
     if !tonemap_off {
-        install_code_hook(
-            base,
-            RVA_TONEMAP,
-            &TONEMAP_PROLOGUE,
-            "tonemap pass",
-            ir_tonemap_hook as *const c_void,
-            &ORIG_TONEMAP,
-        );
+        if let Some(tonemap_rva) = crate::addrs::get().tonemap {
+            install_code_hook(
+                base,
+                tonemap_rva,
+                "tonemap pass",
+                ir_tonemap_hook as *const c_void,
+                &ORIG_TONEMAP,
+            );
+        } else {
+            log_line("FLIR tonemap pass unresolved; FLIR tonemap hook skipped");
+        }
         // The quad hint is only meaningful when the detour is installed; the
         // draw thunk falls back to "every matched quad" without it.
         TONEMAP_HOOK_OK.store(ORIG_TONEMAP.load(Ordering::SeqCst) != 0, Ordering::SeqCst);
@@ -1583,79 +1586,80 @@ unsafe fn ensure_gl_slots() {
     if base == 0 {
         return;
     }
+    let addrs = crate::addrs::get();
     let slots = [
         (
-            RVA_GL_DRAW_ELEMENTS,
+            addrs.gl_draw_elements,
             swi_gl_draw_elements_entry as *const () as usize,
             &ORIG_GL_DRAW_ELEMENTS,
             "glDrawElements",
             DRAW_THUNK_DISABLED.load(Ordering::SeqCst),
         ),
         (
-            RVA_GL_UNIFORM_MATRIX4FV,
+            addrs.gl_uniform_matrix4fv,
             gl_uniform_matrix4fv_hook as *const () as usize,
             &ORIG_GL_UNIFORM_MATRIX4FV,
             "glUniformMatrix4fv",
             MATRIX_THUNK_DISABLED.load(Ordering::SeqCst),
         ),
         (
-            RVA_GL_BIND_FRAMEBUFFER,
+            addrs.gl_bind_framebuffer,
             gl_bind_framebuffer_hook as *const () as usize,
             &ORIG_GL_BIND_FRAMEBUFFER,
             "glBindFramebuffer",
             FBO_THUNK_DISABLED.load(Ordering::SeqCst),
         ),
         (
-            RVA_GL_USE_PROGRAM,
+            addrs.gl_use_program,
             gl_use_program_hook as *const () as usize,
             &ORIG_GL_USE_PROGRAM,
             "glUseProgram",
             false,
         ),
         (
-            RVA_GL_BIND_BUFFER,
+            addrs.gl_bind_buffer,
             gl_bind_buffer_hook as *const () as usize,
             &ORIG_GL_BIND_BUFFER,
             "glBindBuffer",
             false,
         ),
         (
-            RVA_GL_ACTIVE_TEXTURE,
+            addrs.gl_active_texture,
             gl_active_texture_hook as *const () as usize,
             &ORIG_GL_ACTIVE_TEXTURE,
             "glActiveTexture",
             false,
         ),
         (
-            RVA_GL_BIND_VERTEX_ARRAY,
+            addrs.gl_bind_vertex_array,
             gl_bind_vertex_array_hook as *const () as usize,
             &ORIG_GL_BIND_VERTEX_ARRAY,
             "glBindVertexArray",
             false,
         ),
         (
-            RVA_GL_UNIFORM1F,
+            addrs.gl_uniform1f,
             gl_uniform1f_hook as *const () as usize,
             &ORIG_GL_UNIFORM1F,
             "glUniform1f",
             false,
         ),
         (
-            RVA_GL_UNIFORM3F,
+            addrs.gl_uniform3f,
             gl_uniform3f_hook as *const () as usize,
             &ORIG_GL_UNIFORM3F,
             "glUniform3f",
             false,
         ),
         (
-            RVA_GL_BIND_TEXTURE,
+            addrs.gl_bind_texture,
             gl_bind_texture_hook as *const () as usize,
             &ORIG_GL_BIND_TEXTURE,
             "glBindTexture",
             false,
         ),
         (
-            RVA_GL_VIEWPORT,
+            addrs.gl_viewport,
             gl_viewport_hook as *const () as usize,
             &ORIG_GL_VIEWPORT,
             "glViewport",
@@ -1666,6 +1670,10 @@ unsafe fn ensure_gl_slots() {
         if disabled {
             continue;
         }
+        let Some(rva) = rva else {
+            log_line(&format!("FLIR: {label} slot unresolved; skipping"));
+            continue;
+        };
         if original.load(Ordering::SeqCst) == 0 {
             patch_gl_slot(base + rva, ours, original, label);
         }
@@ -1676,18 +1684,11 @@ unsafe fn ensure_gl_slots() {
 unsafe fn install_code_hook(
     base: usize,
     rva: usize,
-    prologue: &[u8],
     label: &str,
     detour: *const c_void,
     original: &AtomicUsize,
 ) {
     let address = base + rva;
-    if !bytes_match(address, prologue) {
-        log_line(&format!(
-            "FLIR {label} prologue mismatch at {address:#x}; FLIR {label} hook skipped (this build is not {GAME_BUILD_LABEL})"
-        ));
-        return;
-    }
     match minhook::MinHook::create_hook(address as *mut c_void, detour as *mut c_void) {
         Ok(trampoline) => {
             original.store(trampoline as usize, Ordering::SeqCst);
@@ -1841,11 +1842,14 @@ const HOLDER_LIMIT: usize = 64;
 
 fn valid_camera(camera: usize) -> bool {
     let base = GL_BASE.load(Ordering::Relaxed);
+    let Some(camera_vt) = crate::addrs::get().camera_vtable else {
+        return false;
+    };
     base != 0
         && camera >= PTR_MIN
         && camera % 8 == 0 // register values are arbitrary integers; objects are 8-aligned
         && readable(camera, 8)
-        && unsafe { read_usize_at(camera) } == base + RVA_CAMERA_VTABLE
+        && unsafe { read_usize_at(camera) } == base + camera_vt
 }
 
 /// Each scene submit (0x6bb400) renders one view and tells us which camera it is
@@ -2441,9 +2445,12 @@ pub(crate) extern "system" fn gl_draw_elements_entry_rust(
         unsafe { std::mem::transmute(original) };
 
     let base = GL_BASE.load(Ordering::Relaxed);
+    let addrs = crate::addrs::get();
     let in_tonemap_quad = base != 0
-        && return_address >= base + RVA_TONEMAP_QUAD
-        && return_address < base + RVA_TONEMAP_QUAD_END;
+        && addrs
+            .tonemap_quad
+            .zip(addrs.tonemap_quad_end)
+            .is_some_and(|(start, end)| return_address >= base + start && return_address < base + end);
     if in_tonemap_quad && !IN_SUBSTITUTE.load(Ordering::Acquire) {
         // `0x68BB00` is a shared fullscreen-quad helper, so several passes draw
         // through it: the tonemap uniforms pass (0x68B8C0) marks the quad that

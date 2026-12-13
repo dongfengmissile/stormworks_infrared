@@ -28,13 +28,6 @@ pub(crate) unsafe fn game_fn<T: Copy>(rva: usize) -> T {
     std::mem::transmute_copy(&address)
 }
 
-pub(crate) fn bytes_match(address: usize, expected: &[u8]) -> bool {
-    unsafe {
-        let actual = std::slice::from_raw_parts(address as *const u8, expected.len());
-        actual == expected
-    }
-}
-
 pub(crate) fn self_module_path() -> Option<PathBuf> {
     let module = SELF_MODULE.load(Ordering::SeqCst);
     if module == 0 {
